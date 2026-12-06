@@ -1,9 +1,9 @@
 package exceptions;
 
 // La placa no tiene el formato correcto para el tipo de vehículo
-public class PlacaInvalidaException extends ParqueaderoException {
+public class InvalidPlateException extends ParkingException {
 
-    public PlacaInvalidaException(String message) {
+    public InvalidPlateException(String message) {
         super(message);
     }
 }

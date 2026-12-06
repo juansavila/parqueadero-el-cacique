@@ -14,20 +14,20 @@ import java.time.format.DateTimeFormatter;
  */
 public class ErrorLogRepository {
 
-    private static final DateTimeFormatter FORMATO = DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm:ss");
+    private static final DateTimeFormatter FORMAT = DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm:ss");
 
-    private final Path archivo;
+    private final Path file;
 
-    public ErrorLogRepository(Path carpeta) {
-        this.archivo = carpeta.resolve("errores.log");
+    public ErrorLogRepository(Path folder) {
+        this.file = folder.resolve("errores.log");
     }
 
-    public void registrar(String nombreArchivo, int numeroLinea, String motivo) {
-        String linea = "[" + LocalDateTime.now().format(FORMATO) + "] " + nombreArchivo
-                + " línea " + numeroLinea + ": " + motivo;
-        try (BufferedWriter bw = Files.newBufferedWriter(archivo, StandardCharsets.UTF_8,
+    public void log(String fileName, int lineNumber, String reason) {
+        String line = "[" + LocalDateTime.now().format(FORMAT) + "] " + fileName
+                + " línea " + lineNumber + ": " + reason;
+        try (BufferedWriter bw = Files.newBufferedWriter(file, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
-            bw.write(linea);
+            bw.write(line);
             bw.newLine();
         } catch (IOException e) {
             // Si ni siquiera se puede escribir el log, no se detiene la aplicación

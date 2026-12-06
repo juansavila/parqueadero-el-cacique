@@ -1,5 +1,5 @@
 import javafx.application.Application;
-import ui.ParqueaderoApp;
+import ui.ParkingApp;
 
 /**
  * Punto de entrada. Se separa de la clase Application para que JavaFX
@@ -8,6 +8,6 @@ import ui.ParqueaderoApp;
 public class Main {
 
     public static void main(String[] args) {
-        Application.launch(ParqueaderoApp.class, args);
+        Application.launch(ParkingApp.class, args);
     }
 }

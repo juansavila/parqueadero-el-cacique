@@ -9,78 +9,78 @@ import java.util.Locale;
  */
 public class Ticket {
 
-    public static final DateTimeFormatter FORMATO_FECHA = DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm");
-    public static final String SEPARADOR = ";";
-    public static final String VACIO = "-";
+    public static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm");
+    public static final String SEPARATOR = ";";
+    public static final String EMPTY = "-";
 
     // First: Attributes
     private final String id;
-    private final Vehiculo vehiculo;
-    private final LocalDateTime ingreso;
-    private LocalDateTime salida;
-    private int kwhDecimas;      // kWh guardados en décimas (12.5 kWh -> 125) para no perder precisión
-    private long valor;
-    private EstadoTicket estado;
+    private final Vehicle vehicle;
+    private final LocalDateTime entryTime;
+    private LocalDateTime exitTime;
+    private int kwhTenths;      // kWh guardados en décimas (12.5 kWh -> 125) para no perder precisión
+    private long amount;
+    private TicketStatus status;
 
     // Second: Constructors
-    public Ticket(String id, Vehiculo vehiculo, LocalDateTime ingreso) {
+    public Ticket(String id, Vehicle vehicle, LocalDateTime entryTime) {
         this.id = id;
-        this.vehiculo = vehiculo;
-        this.ingreso = ingreso;
-        this.estado = EstadoTicket.ACTIVO;
+        this.vehicle = vehicle;
+        this.entryTime = entryTime;
+        this.status = TicketStatus.ACTIVE;
     }
 
     // Usado al leer el archivo, cuando el ticket ya tenía salida
-    public Ticket(String id, Vehiculo vehiculo, LocalDateTime ingreso, LocalDateTime salida,
-                  int kwhDecimas, long valor, EstadoTicket estado) {
+    public Ticket(String id, Vehicle vehicle, LocalDateTime entryTime, LocalDateTime exitTime,
+                  int kwhTenths, long amount, TicketStatus status) {
         this.id = id;
-        this.vehiculo = vehiculo;
-        this.ingreso = ingreso;
-        this.salida = salida;
-        this.kwhDecimas = kwhDecimas;
-        this.valor = valor;
-        this.estado = estado;
+        this.vehicle = vehicle;
+        this.entryTime = entryTime;
+        this.exitTime = exitTime;
+        this.kwhTenths = kwhTenths;
+        this.amount = amount;
+        this.status = status;
     }
 
     // Third: Business methods
-    public void cerrar(LocalDateTime salida, int kwhDecimas, long valor) {
-        this.salida = salida;
-        this.kwhDecimas = kwhDecimas;
-        this.valor = valor;
-        this.estado = EstadoTicket.CERRADO;
+    public void close(LocalDateTime exitTime, int kwhTenths, long amount) {
+        this.exitTime = exitTime;
+        this.kwhTenths = kwhTenths;
+        this.amount = amount;
+        this.status = TicketStatus.CLOSED;
     }
 
-    public void anular(LocalDateTime horaAnulacion) {
-        this.salida = horaAnulacion;
-        this.kwhDecimas = 0;
-        this.valor = 0;
-        this.estado = EstadoTicket.ANULADO;
+    public void voidTicket(LocalDateTime voidTime) {
+        this.exitTime = voidTime;
+        this.kwhTenths = 0;
+        this.amount = 0;
+        this.status = TicketStatus.VOIDED;
     }
 
-    public boolean isActivo() {
-        return estado == EstadoTicket.ACTIVO;
+    public boolean isActive() {
+        return status == TicketStatus.ACTIVE;
     }
 
     // Convierte el ticket en la línea que se guarda en datos/tickets.csv
     public String toLine() {
-        String txtSalida = isActivo() ? VACIO : salida.format(FORMATO_FECHA);
-        String txtKwh = isActivo() ? VACIO : formatearKwh(kwhDecimas);
-        String txtValor = isActivo() ? VACIO : String.valueOf(valor);
-        return String.join(SEPARADOR,
+        String exitText = isActive() ? EMPTY : exitTime.format(DATE_FORMAT);
+        String kwhText = isActive() ? EMPTY : formatKwh(kwhTenths);
+        String amountText = isActive() ? EMPTY : String.valueOf(amount);
+        return String.join(SEPARATOR,
                 id,
-                vehiculo.getPlaca(),
-                vehiculo.getTipo().name(),
-                vehiculo.isElectrico() ? "S" : "N",
-                ingreso.format(FORMATO_FECHA),
-                txtSalida,
-                txtKwh,
-                txtValor,
-                estado.name());
+                vehicle.getPlate(),
+                vehicle.getType().getCode(),
+                vehicle.isElectric() ? "S" : "N",
+                entryTime.format(DATE_FORMAT),
+                exitText,
+                kwhText,
+                amountText,
+                status.getCode());
     }
 
     // Siempre con un decimal y punto, sin importar la configuración regional
-    public static String formatearKwh(int kwhDecimas) {
-        return String.format(Locale.ROOT, "%d.%d", kwhDecimas / 10, kwhDecimas % 10);
+    public static String formatKwh(int kwhTenths) {
+        return String.format(Locale.ROOT, "%d.%d", kwhTenths / 10, kwhTenths % 10);
     }
 
     // Getters
@@ -88,27 +88,27 @@ public class Ticket {
         return id;
     }
 
-    public Vehiculo getVehiculo() {
-        return vehiculo;
+    public Vehicle getVehicle() {
+        return vehicle;
     }
 
-    public LocalDateTime getIngreso() {
-        return ingreso;
+    public LocalDateTime getEntryTime() {
+        return entryTime;
     }
 
-    public LocalDateTime getSalida() {
-        return salida;
+    public LocalDateTime getExitTime() {
+        return exitTime;
     }
 
-    public int getKwhDecimas() {
-        return kwhDecimas;
+    public int getKwhTenths() {
+        return kwhTenths;
     }
 
-    public long getValor() {
-        return valor;
+    public long getAmount() {
+        return amount;
     }
 
-    public EstadoTicket getEstado() {
-        return estado;
+    public TicketStatus getStatus() {
+        return status;
     }
 }

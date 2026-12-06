@@ -1,14 +1,14 @@
 package repositories;
 
-import entities.EstadoTicket;
+import entities.SpotType;
 import entities.Ticket;
-import entities.TipoCupo;
-import entities.TipoVehiculo;
-import entities.Vehiculo;
-import exceptions.ArchivoException;
-import exceptions.LineaInvalidaException;
-import exceptions.ParqueaderoException;
-import utils.Validaciones;
+import entities.TicketStatus;
+import entities.Vehicle;
+import entities.VehicleType;
+import exceptions.DataFileException;
+import exceptions.InvalidLineException;
+import exceptions.ParkingException;
+import utils.Validations;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -35,164 +35,159 @@ import java.util.regex.Pattern;
  */
 public class TicketRepository {
 
-    public static final String ENCABEZADO = "ID;PLACA;TIPO;ELECTRICO;INGRESO;SALIDA;KWH;VALOR;ESTADO";
-    private static final String NOMBRE_ARCHIVO = "tickets.csv";
-    private static final Pattern PATRON_ID = Pattern.compile("T-(\\d{4,})");
-    private static final DateTimeFormatter FORMATO_RENOMBRE = DateTimeFormatter.ofPattern("uuuuMMddHHmmss");
+    public static final String HEADER = "ID;PLACA;TIPO;ELECTRICO;INGRESO;SALIDA;KWH;VALOR;ESTADO";
+    private static final String FILE_NAME = "tickets.csv";
+    private static final Pattern ID_PATTERN = Pattern.compile("T-(\\d{4,})");
+    private static final DateTimeFormatter RENAME_FORMAT = DateTimeFormatter.ofPattern("uuuuMMddHHmmss");
 
-    private final Path carpeta;
-    private final Path archivo;
-    private final Path archivoConsecutivo;
+    private final Path folder;
+    private final Path file;
+    private final Path counterFile;
     private final ErrorLogRepository errorLog;
 
     private final List<Ticket> tickets = new ArrayList<>();
-    private final List<String> advertencias = new ArrayList<>();
-    private int ultimoNumero = 0;
+    private final List<String> warnings = new ArrayList<>();
+    private int lastNumber = 0;
 
-    public TicketRepository(Path carpeta, ErrorLogRepository errorLog) {
-        this.carpeta = carpeta;
-        this.archivo = carpeta.resolve(NOMBRE_ARCHIVO);
-        this.archivoConsecutivo = carpeta.resolve("consecutivo.txt");
+    public TicketRepository(Path folder, ErrorLogRepository errorLog) {
+        this.folder = folder;
+        this.file = folder.resolve(FILE_NAME);
+        this.counterFile = folder.resolve("consecutivo.txt");
         this.errorLog = errorLog;
     }
 
     // ===================== Carga =====================
 
-    public void cargar() throws ArchivoException {
+    public void load() throws DataFileException {
         tickets.clear();
-        advertencias.clear();
+        warnings.clear();
         try {
-            Files.createDirectories(carpeta);
-            ultimoNumero = leerConsecutivo();
-            if (Files.exists(archivo)) {
-                leerArchivo();
+            Files.createDirectories(folder);
+            lastNumber = readCounter();
+            if (Files.exists(file)) {
+                readFile();
             }
-            guardar(); // crea el archivo si no existía (o uno nuevo si se renombró)
+            save(); // crea el archivo si no existía (o uno nuevo si se renombró)
         } catch (IOException e) {
-            throw new ArchivoException("No se pudo abrir la carpeta de datos: " + e.getMessage());
+            throw new DataFileException("No se pudo abrir la carpeta de datos: " + e.getMessage());
         }
     }
 
-    private void leerArchivo() throws IOException {
-        List<String> lineas = Files.readAllLines(archivo, StandardCharsets.UTF_8);
-        boolean encabezadoLeido = false;
+    private void readFile() throws IOException {
+        List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+        boolean headerRead = false;
         Set<String> ids = new HashSet<>();
-        Set<String> placasAdentro = new HashSet<>();
-        Map<TipoCupo, Integer> ocupados = new EnumMap<>(TipoCupo.class);
-        int descartadas = 0;
+        Set<String> platesInside = new HashSet<>();
+        Map<SpotType, Integer> occupied = new EnumMap<>(SpotType.class);
+        int discarded = 0;
 
-        for (int i = 0; i < lineas.size(); i++) {
-            int numeroLinea = i + 1;
-            String linea = lineas.get(i);
-            if (i == 0 && linea.startsWith("﻿")) {
-                linea = linea.substring(1); // BOM de UTF-8
+        for (int i = 0; i < lines.size(); i++) {
+            int lineNumber = i + 1;
+            String line = lines.get(i);
+            if (i == 0 && line.startsWith("﻿")) {
+                line = line.substring(1); // BOM de UTF-8
             }
-            actualizarUltimoNumero(linea); // incluso las líneas dañadas cuentan para el consecutivo
-            String limpia = linea.trim();
-            if (limpia.isEmpty() || limpia.startsWith("#")) {
+            updateLastNumber(line); // incluso las líneas dañadas cuentan para el consecutivo
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
                 continue;
             }
-            if (!encabezadoLeido) {
-                if (!linea.equals(ENCABEZADO)) {
-                    renombrarInvalido(lineas);
+            if (!headerRead) {
+                if (!line.equals(HEADER)) {
+                    renameInvalidFile(lines);
                     return;
                 }
-                encabezadoLeido = true;
+                headerRead = true;
                 continue;
             }
             try {
-                Ticket ticket = parsearLinea(linea);
+                Ticket ticket = parseLine(line);
                 if (!ids.add(ticket.getId())) {
-                    throw new LineaInvalidaException("el recibo " + ticket.getId() + " está repetido");
+                    throw new InvalidLineException("el recibo " + ticket.getId() + " está repetido");
                 }
-                if (ticket.isActivo()) {
-                    Vehiculo v = ticket.getVehiculo();
-                    if (!placasAdentro.add(v.getPlaca())) {
-                        throw new LineaInvalidaException("la placa " + v.getPlaca() + " ya está adentro en otro recibo");
+                if (ticket.isActive()) {
+                    Vehicle v = ticket.getVehicle();
+                    if (!platesInside.add(v.getPlate())) {
+                        throw new InvalidLineException("la placa " + v.getPlate() + " ya está adentro en otro recibo");
                     }
-                    int usados = ocupados.merge(v.getTipoCupo(), 1, Integer::sum);
-                    if (usados > v.getTipoCupo().getCapacidad()) {
-                        placasAdentro.remove(v.getPlaca());
-                        ocupados.merge(v.getTipoCupo(), -1, Integer::sum);
-                        throw new LineaInvalidaException("no hay cupo para " + v.getPlaca());
+                    int used = occupied.merge(v.getSpotType(), 1, Integer::sum);
+                    if (used > v.getSpotType().getCapacity()) {
+                        platesInside.remove(v.getPlate());
+                        occupied.merge(v.getSpotType(), -1, Integer::sum);
+                        throw new InvalidLineException("no hay cupo para " + v.getPlate());
                     }
                 }
                 tickets.add(ticket);
-            } catch (ParqueaderoException e) {
-                descartadas++;
-                errorLog.registrar(NOMBRE_ARCHIVO, numeroLinea, e.getMessage());
+            } catch (ParkingException e) {
+                discarded++;
+                errorLog.log(FILE_NAME, lineNumber, e.getMessage());
             }
         }
-        if (descartadas > 0) {
-            advertencias.add(descartadas + " línea(s) dañada(s) de tickets.csv no se cargaron. Ver datos/errores.log.");
+        if (discarded > 0) {
+            warnings.add(discarded + " línea(s) dañada(s) de tickets.csv no se cargaron. Ver datos/errores.log.");
         }
     }
 
     // Convierte una línea del archivo en un Ticket o explica por qué está dañada
-    private Ticket parsearLinea(String linea) throws ParqueaderoException {
-        String[] c = linea.split(";", -1);
+    private Ticket parseLine(String line) throws ParkingException {
+        String[] c = line.split(";", -1);
         if (c.length != 9) {
-            throw new LineaInvalidaException("se esperaban 9 campos y hay " + c.length);
+            throw new InvalidLineException("se esperaban 9 campos y hay " + c.length);
         }
         String id = c[0];
-        if (!PATRON_ID.matcher(id).matches()) {
-            throw new LineaInvalidaException("ID '" + id + "' inválido");
+        if (!ID_PATTERN.matcher(id).matches()) {
+            throw new InvalidLineException("ID '" + id + "' inválido");
         }
-        TipoVehiculo tipo;
-        try {
-            tipo = TipoVehiculo.valueOf(c[2]);
-        } catch (IllegalArgumentException e) {
-            throw new LineaInvalidaException("tipo '" + c[2] + "' inválido");
+        VehicleType type = VehicleType.fromCode(c[2]);
+        if (type == null) {
+            throw new InvalidLineException("tipo '" + c[2] + "' inválido");
         }
         if (!c[3].equals("S") && !c[3].equals("N")) {
-            throw new LineaInvalidaException("ELECTRICO debe ser S o N");
+            throw new InvalidLineException("ELECTRICO debe ser S o N");
         }
-        if (!c[1].equals(Validaciones.normalizarPlaca(c[1]))) {
-            throw new LineaInvalidaException("placa '" + c[1] + "' no está normalizada");
+        if (!c[1].equals(Validations.normalizePlate(c[1]))) {
+            throw new InvalidLineException("placa '" + c[1] + "' no está normalizada");
         }
-        Vehiculo vehiculo = Validaciones.crearVehiculo(tipo, c[1], c[3].equals("S"));
-        LocalDateTime ingreso = Validaciones.parsearFecha(c[4]);
-        EstadoTicket estado;
-        try {
-            estado = EstadoTicket.valueOf(c[8]);
-        } catch (IllegalArgumentException e) {
-            throw new LineaInvalidaException("estado '" + c[8] + "' inválido");
+        Vehicle vehicle = Validations.createVehicle(type, c[1], c[3].equals("S"));
+        LocalDateTime entryTime = Validations.parseDate(c[4]);
+        TicketStatus status = TicketStatus.fromCode(c[8]);
+        if (status == null) {
+            throw new InvalidLineException("estado '" + c[8] + "' inválido");
         }
 
-        if (estado == EstadoTicket.ACTIVO) {
-            if (!c[5].equals(Ticket.VACIO) || !c[6].equals(Ticket.VACIO) || !c[7].equals(Ticket.VACIO)) {
-                throw new LineaInvalidaException("un ticket activo debe tener SALIDA, KWH y VALOR en '-'");
+        if (status == TicketStatus.ACTIVE) {
+            if (!c[5].equals(Ticket.EMPTY) || !c[6].equals(Ticket.EMPTY) || !c[7].equals(Ticket.EMPTY)) {
+                throw new InvalidLineException("un ticket activo debe tener SALIDA, KWH y VALOR en '-'");
             }
-            return new Ticket(id, vehiculo, ingreso);
+            return new Ticket(id, vehicle, entryTime);
         }
 
-        LocalDateTime salida = Validaciones.parsearFecha(c[5]);
-        if (salida.isBefore(ingreso)) {
-            throw new LineaInvalidaException("la salida es anterior al ingreso");
+        LocalDateTime exitTime = Validations.parseDate(c[5]);
+        if (exitTime.isBefore(entryTime)) {
+            throw new InvalidLineException("la salida es anterior al ingreso");
         }
         if (!c[6].matches("\\d{1,2}\\.\\d")) {
-            throw new LineaInvalidaException("KWH '" + c[6] + "' debe tener un decimal y punto");
+            throw new InvalidLineException("KWH '" + c[6] + "' debe tener un decimal y punto");
         }
-        int kwh = Validaciones.parsearKwh(c[6]);
-        if (kwh > 0 && !vehiculo.isElectrico()) {
-            throw new LineaInvalidaException("un vehículo no eléctrico no puede tener kWh");
+        int kwh = Validations.parseKwh(c[6]);
+        if (kwh > 0 && !vehicle.isElectric()) {
+            throw new InvalidLineException("un vehículo no eléctrico no puede tener kWh");
         }
-        long valor;
         if (!c[7].matches("\\d{1,9}")) {
-            throw new LineaInvalidaException("VALOR '" + c[7] + "' inválido");
+            throw new InvalidLineException("VALOR '" + c[7] + "' inválido");
         }
-        valor = Long.parseLong(c[7]);
-        if (estado == EstadoTicket.ANULADO && (kwh != 0 || valor != 0)) {
-            throw new LineaInvalidaException("un ticket anulado debe tener kWh 0.0 y valor 0");
+        long amount = Long.parseLong(c[7]);
+        if (status == TicketStatus.VOIDED && (kwh != 0 || amount != 0)) {
+            throw new InvalidLineException("un ticket anulado debe tener kWh 0.0 y valor 0");
         }
-        return new Ticket(id, vehiculo, ingreso, salida, kwh, valor, estado);
+        return new Ticket(id, vehicle, entryTime, exitTime, kwh, amount, status);
     }
 
-    private void actualizarUltimoNumero(String linea) {
-        Matcher m = PATRON_ID.matcher(linea.trim());
+    private void updateLastNumber(String line) {
+        Matcher m = ID_PATTERN.matcher(line.trim());
         if (m.lookingAt()) {
             try {
-                ultimoNumero = Math.max(ultimoNumero, Integer.parseInt(m.group(1)));
+                lastNumber = Math.max(lastNumber, Integer.parseInt(m.group(1)));
             } catch (NumberFormatException ignored) {
                 // número absurdamente grande: se ignora
             }
@@ -200,24 +195,24 @@ public class TicketRepository {
     }
 
     // El archivo no se sobrescribe: se renombra y se empieza uno nuevo
-    private void renombrarInvalido(List<String> lineas) throws IOException {
-        lineas.forEach(this::actualizarUltimoNumero);
+    private void renameInvalidFile(List<String> lines) throws IOException {
+        lines.forEach(this::updateLastNumber);
         tickets.clear();
-        String nombre = "tickets_invalido_" + LocalDateTime.now().format(FORMATO_RENOMBRE) + ".csv";
-        Files.move(archivo, carpeta.resolve(nombre));
-        advertencias.add("El encabezado de tickets.csv no era válido. El archivo se renombró como "
-                + nombre + " y se empezó uno nuevo.");
+        String name = "tickets_invalido_" + LocalDateTime.now().format(RENAME_FORMAT) + ".csv";
+        Files.move(file, folder.resolve(name));
+        warnings.add("El encabezado de tickets.csv no era válido. El archivo se renombró como "
+                + name + " y se empezó uno nuevo.");
     }
 
     // ===================== Escritura =====================
 
     // Se reescribe completo en un archivo temporal y luego se reemplaza (si se va la luz no queda a medias)
-    public void guardar() throws ArchivoException {
-        Path temporal = carpeta.resolve(NOMBRE_ARCHIVO + ".tmp");
+    public void save() throws DataFileException {
+        Path temp = folder.resolve(FILE_NAME + ".tmp");
         try {
-            Files.createDirectories(carpeta);
-            try (BufferedWriter bw = Files.newBufferedWriter(temporal, StandardCharsets.UTF_8)) {
-                bw.write(ENCABEZADO);
+            Files.createDirectories(folder);
+            try (BufferedWriter bw = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
+                bw.write(HEADER);
                 bw.newLine();
                 for (Ticket ticket : tickets) {
                     bw.write(ticket.toLine());
@@ -225,32 +220,32 @@ public class TicketRepository {
                 }
             }
             try {
-                Files.move(temporal, archivo, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporal, archivo, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException e) {
-            throw new ArchivoException("No se pudo guardar tickets.csv: " + e.getMessage());
+            throw new DataFileException("No se pudo guardar tickets.csv: " + e.getMessage());
         }
     }
 
     // Reserva el siguiente número de recibo y lo deja guardado de una vez
-    public String generarId() throws ArchivoException {
-        ultimoNumero++;
+    public String generateId() throws DataFileException {
+        lastNumber++;
         try {
-            Files.createDirectories(carpeta);
-            Files.writeString(archivoConsecutivo, String.valueOf(ultimoNumero), StandardCharsets.UTF_8);
+            Files.createDirectories(folder);
+            Files.writeString(counterFile, String.valueOf(lastNumber), StandardCharsets.UTF_8);
         } catch (IOException e) {
-            ultimoNumero--;
-            throw new ArchivoException("No se pudo reservar el número de recibo: " + e.getMessage());
+            lastNumber--;
+            throw new DataFileException("No se pudo reservar el número de recibo: " + e.getMessage());
         }
-        return String.format("T-%04d", ultimoNumero);
+        return String.format("T-%04d", lastNumber);
     }
 
-    private int leerConsecutivo() {
+    private int readCounter() {
         try {
-            if (Files.exists(archivoConsecutivo)) {
-                return Integer.parseInt(Files.readString(archivoConsecutivo, StandardCharsets.UTF_8).trim());
+            if (Files.exists(counterFile)) {
+                return Integer.parseInt(Files.readString(counterFile, StandardCharsets.UTF_8).trim());
             }
         } catch (IOException | NumberFormatException e) {
             // Si está dañado se reconstruye con los IDs del archivo de tickets
@@ -260,19 +255,15 @@ public class TicketRepository {
 
     // ===================== Consultas =====================
 
-    public void agregar(Ticket ticket) {
+    public void add(Ticket ticket) {
         tickets.add(ticket);
     }
 
-    public List<Ticket> listarTodos() {
+    public List<Ticket> findAll() {
         return new ArrayList<>(tickets);
     }
 
-    public List<String> getAdvertencias() {
-        return new ArrayList<>(advertencias);
-    }
-
-    public Path getCarpeta() {
-        return carpeta;
+    public List<String> getWarnings() {
+        return new ArrayList<>(warnings);
     }
 }
